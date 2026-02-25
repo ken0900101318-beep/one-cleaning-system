@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ONE桌遊打掃人員管理 - 店長端</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", Arial, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        h1 {
+            color: #667eea;
+            margin-bottom: 20px;
+            border-bottom: 3px solid #667eea;
+            padding-bottom: 10px;
+        }
+        
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+        
+        .tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            background: #f5f5f5;
+            border: none;
+            border-radius: 5px 5px 0 0;
+            font-size: 16px;
+        }
+        
+        .tab.active {
+            background: #667eea;
+            color: white;
+        }
+        
+        .tab-content {
+            display: none;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        th {
+            background: #667eea;
+            color: white;
+        }
+        
+        tr:hover {
+            background: #f5f5f5;
+        }
+        
+        .status-ok {
+            color: #28a745;
+            font-weight: bold;
+        }
+        
+        .status-warning {
+            color: #ffc107;
+            font-weight: bold;
+        }
+        
+        .status-error {
+            color: #dc3545;
+            font-weight: bold;
+        }
+        
+        .btn {
+            padding: 8px 15px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+        
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+        
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+        
+        .card {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            margin: 10px 0;
+        }
+        
+        .stat-box {
+            display: inline-block;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            margin: 10px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            min-width: 150px;
+        }
+        
+        .stat-box h3 {
+            color: #666;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+        
+        .stat-box .number {
+            font-size: 32px;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+        }
+        
+        .modal-content {
+            background: white;
+            margin: 10% auto;
+            padding: 30px;
+            border-radius: 10px;
+            max-width: 600px;
+        }
+        
+        .close {
+            float: right;
+            font-size: 28px;
+            cursor: pointer;
+        }
+        
+        input, select, textarea {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        
+        label {
+            font-weight: bold;
+            color: #333;
+            margin-top: 15px;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧹 ONE桌遊打掃人員管理系統 - 店長端</h1>
+        
+        <!-- 頂部統計 -->
+        <div style="text-align: center; margin: 30px 0;">
+            <div class="stat-box">
+                <h3>今日出勤</h3>
+                <div class="number" id="todayAttendance">-</div>
+            </div>
+            <div class="stat-box">
+                <h3>本月出勤率</h3>
+                <div class="number" id="monthAttendanceRate">-</div>
+            </div>
+            <div class="stat-box">
+                <h3>異常次數</h3>
+                <div class="number" style="color: #dc3545;" id="anomalyCount">-</div>
+            </div>
+            <div class="stat-box">
+                <h3>待處理回報</h3>
+                <div class="number" style="color: #ffc107;" id="pendingReports">-</div>
+            </div>
+        </div>
+        
+        <!-- 分頁 -->
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('dashboard')">📊 今日出勤</button>
+            <button class="tab" onclick="showTab('staff')">👥 人員名單</button>
+            <button class="tab" onclick="showTab('tasks')">📋 任務紀錄</button>
+            <button class="tab" onclick="showTab('repairs')">⚠️ 故障回報</button>
+            <button class="tab" onclick="showTab('lostItems')">📦 遺留物品</button>
+            <button class="tab" onclick="showTab('specialTasks')">📸 特別任務</button>
+            <button class="tab" onclick="showTab('salary')">💰 薪資計算</button>
+        </div>
+        
+        <!-- 今日出勤 -->
+        <div id="dashboard" class="tab-content active">
+            <h2>📅 今日出勤狀況</h2>
+            <p>日期：<span id="todayDate"></span></p>
+            
+            <table id="todayAttendanceTable">
+                <thead>
+                    <tr>
+                        <th>人員</th>
+                        <th>早班</th>
+                        <th>晚班</th>
+                        <th>打掃區域</th>
+                        <th>GPS狀態</th>
+                        <th>備註</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 人員名單 -->
+        <div id="staff" class="tab-content">
+            <h2>👥 人員名單</h2>
+            <button class="btn btn-primary" onclick="showAddStaffModal()">+ 新增人員</button>
+            
+            <table id="staffTable">
+                <thead>
+                    <tr>
+                        <th>姓名</th>
+                        <th>電話</th>
+                        <th>班別</th>
+                        <th>月薪</th>
+                        <th>本月出勤</th>
+                        <th>本月缺勤</th>
+                        <th>狀態</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 任務紀錄 -->
+        <div id="tasks" class="tab-content">
+            <h2>📋 任務紀錄</h2>
+            
+            <div style="margin: 20px 0;">
+                <label>日期範圍：</label>
+                <input type="date" id="taskDateFrom">
+                <input type="date" id="taskDateTo">
+                <button class="btn btn-primary" onclick="loadTasks()">查詢</button>
+            </div>
+            
+            <table id="tasksTable">
+                <thead>
+                    <tr>
+                        <th>日期</th>
+                        <th>人員</th>
+                        <th>班別</th>
+                        <th>任務內容</th>
+                        <th>完成時間</th>
+                        <th>狀態</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 故障回報 -->
+        <div id="repairs" class="tab-content">
+            <h2>⚠️ 故障回報</h2>
+            
+            <table id="repairsTable">
+                <thead>
+                    <tr>
+                        <th>日期</th>
+                        <th>包廂</th>
+                        <th>問題</th>
+                        <th>回報人</th>
+                        <th>影片</th>
+                        <th>狀態</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 遺留物品 -->
+        <div id="lostItems" class="tab-content">
+            <h2>📦 遺留物品</h2>
+            
+            <table id="lostItemsTable">
+                <thead>
+                    <tr>
+                        <th>日期</th>
+                        <th>包廂</th>
+                        <th>物品</th>
+                        <th>照片</th>
+                        <th>存放位置</th>
+                        <th>回報人</th>
+                        <th>狀態</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 特別任務 -->
+        <div id="specialTasks" class="tab-content">
+            <h2>📸 特別任務</h2>
+            <button class="btn btn-primary" onclick="showAddTaskModal()">+ 新增特別任務</button>
+            
+            <table id="specialTasksTable">
+                <thead>
+                    <tr>
+                        <th>任務名稱</th>
+                        <th>指定人員</th>
+                        <th>截止時間</th>
+                        <th>需拍照</th>
+                        <th>狀態</th>
+                        <th>照片</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 薪資計算 -->
+        <div id="salary" class="tab-content">
+            <h2>💰 薪資計算</h2>
+            
+            <div style="margin: 20px 0;">
+                <label>計算月份：</label>
+                <select id="salaryMonth">
+                    <option value="2026-02">2026年2月</option>
+                    <option value="2026-03">2026年3月</option>
+                </select>
+                <button class="btn btn-primary" onclick="calculateSalary()">計算薪資</button>
+                <button class="btn btn-success" onclick="exportSalary()">匯出 Excel</button>
+            </div>
+            
+            <table id="salaryTable">
+                <thead>
+                    <tr>
+                        <th>姓名</th>
+                        <th>月薪</th>
+                        <th>出勤天數</th>
+                        <th>缺勤天數</th>
+                        <th>每日薪資</th>
+                        <th>應扣金額</th>
+                        <th>實發薪資</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 動態載入 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Modal: 新增人員 -->
+    <div id="addStaffModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('addStaffModal')">&times;</span>
+            <h2>新增打掃人員</h2>
+            
+            <label>姓名：</label>
+            <input type="text" id="staffName">
+            
+            <label>電話：</label>
+            <input type="tel" id="staffPhone">
+            
+            <label>LINE ID：</label>
+            <input type="text" id="staffLineId" placeholder="請打掃人員先加 Bot 好友">
+            
+            <label>班別：</label>
+            <select id="staffShift">
+                <option value="早班">早班</option>
+                <option value="晚班">晚班</option>
+                <option value="早+晚">早+晚</option>
+            </select>
+            
+            <label>月薪：</label>
+            <input type="number" id="staffSalary">
+            
+            <button class="btn btn-primary" onclick="addStaff()">新增</button>
+        </div>
+    </div>
+    
+    <!-- Modal: 新增特別任務 -->
+    <div id="addTaskModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('addTaskModal')">&times;</span>
+            <h2>新增特別任務</h2>
+            
+            <label>任務名稱：</label>
+            <input type="text" id="taskName" placeholder="例：廁所深度清潔檢查">
+            
+            <label>指定人員：</label>
+            <select id="taskAssignee">
+                <!-- 動態載入 -->
+            </select>
+            
+            <label>截止時間：</label>
+            <input type="datetime-local" id="taskDeadline">
+            
+            <label>需拍照：</label>
+            <select id="taskNeedPhoto">
+                <option value="是">是</option>
+                <option value="否">否</option>
+            </select>
+            
+            <label>備註：</label>
+            <textarea id="taskNote" rows="3"></textarea>
+            
+            <button class="btn btn-primary" onclick="addTask()">新增</button>
+        </div>
+    </div>
+    
+    <script>
+        // ===== 全域變數 =====
+        const SPREADSHEET_ID = 'YOUR_SPREADSHEET_ID_HERE';
+        const STORE_ID = 'YOUR_STORE_ID_HERE'; // 請填入您的店家ID（例：S001）
+        
+        // ===== 初始化 =====
+        document.addEventListener('DOMContentLoaded', function() {
+            loadDashboard();
+            updateTodayDate();
+        });
+        
+        // ===== 分頁切換 =====
+        function showTab(tabName) {
+            // 隱藏所有分頁
+            document.querySelectorAll('.tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            
+            // 顯示選中分頁
+            document.getElementById(tabName).classList.add('active');
+            event.target.classList.add('active');
+            
+            // 載入對應數據
+            switch(tabName) {
+                case 'dashboard':
+                    loadDashboard();
+                    break;
+                case 'staff':
+                    loadStaff();
+                    break;
+                case 'tasks':
+                    loadTasks();
+                    break;
+                case 'repairs':
+                    loadRepairs();
+                    break;
+                case 'lostItems':
+                    loadLostItems();
+                    break;
+                case 'specialTasks':
+                    loadSpecialTasks();
+                    break;
+                case 'salary':
+                    calculateSalary();
+                    break;
+            }
+        }
+        
+        // ===== 載入數據（呼叫 Google Apps Script）=====
+        function loadDashboard() {
+            // TODO: 實際呼叫 GAS API
+            google.script.run
+                .withSuccessHandler(renderDashboard)
+                .getTodayAttendance(STORE_ID);
+        }
+        
+        function loadStaff() {
+            google.script.run
+                .withSuccessHandler(renderStaff)
+                .getStaffList(STORE_ID);
+        }
+        
+        // ===== Modal 控制 =====
+        function showAddStaffModal() {
+            document.getElementById('addStaffModal').style.display = 'block';
+        }
+        
+        function showAddTaskModal() {
+            document.getElementById('addTaskModal').style.display = 'block';
+        }
+        
+        function closeModal(modalId) {
+            document.getElementById(modalId).style.display = 'none';
+        }
+        
+        // ===== 更新今日日期 =====
+        function updateTodayDate() {
+            const today = new Date();
+            document.getElementById('todayDate').textContent = today.toLocaleDateString('zh-TW');
+        }
+        
+        // ===== 範例渲染函式 =====
+        function renderDashboard(data) {
+            // 渲染今日出勤數據
+            console.log('Dashboard data:', data);
+        }
+        
+        function renderStaff(data) {
+            // 渲染人員列表
+            console.log('Staff data:', data);
+        }
+        
+        // ===== 薪資計算 =====
+        function calculateSalary() {
+            const month = document.getElementById('salaryMonth').value;
+            google.script.run
+                .withSuccessHandler(renderSalary)
+                .calculateMonthlySalary(STORE_ID, month);
+        }
+        
+        function exportSalary() {
+            // TODO: 匯出 Excel
+            alert('匯出功能開發中...');
+        }
+        
+        // ===== 關閉 Modal（點擊外部）=====
+        window.onclick = function(event) {
+            if (event.target.classList.contains('modal')) {
+                event.target.style.display = 'none';
+            }
+        }
+    </script>
+</body>
+</html>
+
+<!-- 
+【部署說明】
+
+1. 將此 HTML 檔案上傳至 Google Apps Script：
+   - 檔案 → 新增 → HTML 檔案
+   - 命名為「店長介面」
+   - 貼上此程式碼
+
+2. 修改以下變數：
+   - SPREADSHEET_ID：試算表 ID
+   - STORE_ID：您的店家 ID（例：S001）
+
+3. 在 GAS 中新增對應函式：
+   - getTodayAttendance(storeId)
+   - getStaffList(storeId)
+   - calculateMonthlySalary(storeId, month)
+   
+4. 部署為 Web 應用程式
+
+5. 分享網址給店長使用
+-->

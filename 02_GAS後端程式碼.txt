@@ -1,0 +1,612 @@
+// ===================================================
+// ONE桌遊打掃人員管理系統 - Google Apps Script 後端
+// 建立日期：2026-02-26
+// 檔案格式：.txt（複製後貼到 GAS 編輯器）
+// ===================================================
+
+// 【設定區】請填入您的資料
+const CONFIG = {
+  SPREADSHEET_ID: 'YOUR_SPREADSHEET_ID_HERE', // 試算表 ID
+  LINE_CHANNEL_ACCESS_TOKEN: 'YOUR_LINE_CHANNEL_ACCESS_TOKEN', // LINE Bot Token
+  LINE_CHANNEL_SECRET: 'YOUR_LINE_CHANNEL_SECRET' // LINE Bot Secret
+};
+
+// 【工作表名稱】
+const SHEETS = {
+  STAFF: '人員資料',
+  ATTENDANCE: '考勤記錄',
+  PERIODIC_TASKS: '週期任務',
+  REPAIRS: '故障回報',
+  LOST_ITEMS: '遺留物品',
+  SPECIAL_TASKS: '特別任務',
+  SPECIAL_ISSUES: '特別問題回報',
+  ADMIN_ASSIGNMENTS: '總店長指派問題',
+  STORES: '店家資料',
+  SETTINGS: '系統設定'
+};
+
+// ===================================================
+// 1. LINE Bot Webhook 接收器
+// ===================================================
+
+function doPost(e) {
+  try {
+    const events = JSON.parse(e.postData.contents).events;
+    
+    events.forEach(event => {
+      if (event.type === 'message' && event.message.type === 'text') {
+        handleTextMessage(event);
+      } else if (event.type === 'postback') {
+        handlePostback(event);
+      }
+    });
+    
+    return ContentService.createTextOutput(JSON.stringify({status: 'success'}))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    logError('doPost', error);
+    return ContentService.createTextOutput(JSON.stringify({status: 'error', message: error.toString()}))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// ===================================================
+// 2. 文字訊息處理
+// ===================================================
+
+function handleTextMessage(event) {
+  const userId = event.source.userId;
+  const text = event.message.text.trim();
+  
+  // 檢查是否為已註冊人員
+  const staff = getStaffByLineId(userId);
+  
+  if (!staff) {
+    replyMessage(event.replyToken, '您尚未註冊，請聯繫店長。');
+    return;
+  }
+  
+  // 顯示主選單
+  if (text === '選單' || text === 'menu') {
+    showMainMenu(event.replyToken, staff);
+    return;
+  }
+  
+  replyMessage(event.replyToken, '請點擊下方按鈕進行操作');
+}
+
+// ===================================================
+// 3. Postback 處理（按鈕點擊）
+// ===================================================
+
+function handlePostback(event) {
+  const userId = event.source.userId;
+  const data = event.postback.data;
+  const staff = getStaffByLineId(userId);
+  
+  if (!staff) {
+    replyMessage(event.replyToken, '您尚未註冊，請聯繫店長。');
+    return;
+  }
+  
+  // 解析 postback data
+  const params = parsePostbackData(data);
+  
+  switch (params.action) {
+    case 'checkin_morning':
+      handleCheckin(event, staff, '早班');
+      break;
+    case 'checkin_evening':
+      handleCheckin(event, staff, '晚班');
+      break;
+    case 'view_record':
+      showAttendanceRecord(event, staff);
+      break;
+    case 'report_lost_item':
+      askForLostItemPhoto(event, staff);
+      break;
+    case 'report_repair':
+      askForRepairVideo(event, staff);
+      break;
+    case 'report_special_issue':
+      showSpecialIssueTypes(event, staff);
+      break;
+    case 'select_rooms':
+      showRoomSelection(event, staff, params.shift);
+      break;
+    case 'confirm_checkin':
+      confirmCheckin(event, staff, params);
+      break;
+    default:
+      replyMessage(event.replyToken, '操作錯誤，請重新選擇');
+  }
+}
+
+// ===================================================
+// 4. 主選單
+// ===================================================
+
+function showMainMenu(replyToken, staff) {
+  const buttons = {
+    type: 'template',
+    altText: 'ONE桌遊清潔系統',
+    template: {
+      type: 'buttons',
+      text: `🧹 ONE桌遊清潔系統\n\n您好，${staff.姓名}\n請選擇操作：`,
+      actions: [
+        {
+          type: 'postback',
+          label: '🕐 早班打卡',
+          data: 'action=checkin_morning'
+        },
+        {
+          type: 'postback',
+          label: '🕑 晚班打卡',
+          data: 'action=checkin_evening'
+        },
+        {
+          type: 'postback',
+          label: '📋 本月出勤記錄',
+          data: 'action=view_record'
+        },
+        {
+          type: 'postback',
+          label: '📦 遺留物品回報',
+          data: 'action=report_lost_item'
+        }
+      ]
+    }
+  };
+  
+  const buttons2 = {
+    type: 'template',
+    altText: '更多功能',
+    template: {
+      type: 'buttons',
+      text: '更多功能：',
+      actions: [
+        {
+          type: 'postback',
+          label: '⚠️ 故障回報',
+          data: 'action=report_repair'
+        },
+        {
+          type: 'postback',
+          label: '🚨 特別問題回報',
+          data: 'action=report_special_issue'
+        },
+        {
+          type: 'postback',
+          label: '📊 週期任務',
+          data: 'action=view_tasks'
+        },
+        {
+          type: 'postback',
+          label: '💡 使用說明',
+          data: 'action=help'
+        }
+      ]
+    }
+  };
+  
+  replyMessage(replyToken, [buttons, buttons2]);
+}
+
+// ===================================================
+// 5. 打卡流程
+// ===================================================
+
+function handleCheckin(event, staff, shift) {
+  // 檢查今日是否已打卡此班別
+  if (hasCheckedInToday(staff.ID, shift)) {
+    replyMessage(event.replyToken, `您今日已完成${shift}打卡`);
+    return;
+  }
+  
+  // 檢查班別間隔（若有早班記錄）
+  if (shift === '晚班') {
+    const morningCheckin = getTodayMorningCheckin(staff.ID);
+    if (morningCheckin) {
+      const hoursDiff = getHoursDifference(morningCheckin, new Date());
+      if (hoursDiff < 7) {
+        replyMessage(event.replyToken, `⚠️ 早晚班需間隔7小時以上\n目前間隔：${hoursDiff.toFixed(1)}小時`);
+        return;
+      }
+    }
+  }
+  
+  // 顯示包廂選擇
+  showRoomSelection(event.replyToken, staff, shift);
+}
+
+function showRoomSelection(replyToken, staff, shift) {
+  const store = getStoreById(staff.店家ID);
+  const roomCount = store.包廂數量;
+  
+  // 建立包廂選項（6-13桌）
+  const roomButtons = [];
+  for (let i = 1; i <= roomCount; i++) {
+    const roomNum = String(i).padStart(3, '0'); // 001, 002...
+    roomButtons.push({
+      type: 'postback',
+      label: `${roomNum} 包廂`,
+      data: `action=toggle_room&shift=${shift}&room=${roomNum}`
+    });
+  }
+  
+  // 加入公共區域、廁所
+  roomButtons.push({
+    type: 'postback',
+    label: '公共區域',
+    data: `action=toggle_room&shift=${shift}&room=公共`
+  });
+  roomButtons.push({
+    type: 'postback',
+    label: '廁所',
+    data: `action=toggle_room&shift=${shift}&room=廁所`
+  });
+  roomButtons.push({
+    type: 'postback',
+    label: '✅ 完成選擇',
+    data: `action=confirm_checkin&shift=${shift}`
+  });
+  
+  // 分組顯示（每組最多4個按鈕）
+  const messages = [];
+  for (let i = 0; i < roomButtons.length; i += 4) {
+    const chunk = roomButtons.slice(i, i + 4);
+    messages.push({
+      type: 'template',
+      altText: '選擇打掃區域',
+      template: {
+        type: 'buttons',
+        text: `${shift}打卡 - 選擇打掃區域：`,
+        actions: chunk
+      }
+    });
+  }
+  
+  replyMessage(replyToken, messages);
+}
+
+function confirmCheckin(event, staff, params) {
+  // 取得 GPS 位置（從 LINE 訊息中取得，此處簡化）
+  const gps = '22.xxx,120.xxx'; // 實際需要從訊息中取得
+  const store = getStoreById(staff.店家ID);
+  
+  // 檢查 GPS 是否在範圍內
+  const isInRange = checkGPSInRange(gps, store.GPS中心點, store.GPS範圍);
+  
+  // 記錄打卡
+  const attendanceSheet = getSheet(SHEETS.ATTENDANCE);
+  const rooms = params.rooms || ''; // 選擇的包廂清單
+  
+  attendanceSheet.appendRow([
+    new Date(),
+    Utilities.formatDate(new Date(), 'Asia/Taipei', 'HH:mm'),
+    staff.ID,
+    staff.店家ID,
+    params.shift,
+    gps,
+    isInRange ? '否' : '是',
+    rooms,
+    isInRange ? '' : 'GPS不在範圍'
+  ]);
+  
+  // 發送確認訊息
+  let message = `✅ ${params.shift}打卡成功！\n\n`;
+  message += `時間：${Utilities.formatDate(new Date(), 'Asia/Taipei', 'HH:mm')}\n`;
+  message += `打掃區域：${rooms}\n`;
+  
+  if (!isInRange) {
+    message += `\n⚠️ GPS 位置異常，已通知店長`;
+    notifyGPSAnomaly(staff, params.shift);
+  }
+  
+  // 檢查是否有總店長指派的特別問題
+  const assignments = getAdminAssignments(staff.店家ID);
+  if (assignments.length > 0) {
+    message += `\n\n📢 總店長提醒：\n`;
+    assignments.forEach(a => {
+      message += `- ${a.包廂}：${a.問題描述}\n`;
+    });
+  }
+  
+  replyMessage(event.replyToken, message);
+}
+
+// ===================================================
+// 6. GPS 範圍檢查
+// ===================================================
+
+function checkGPSInRange(gps, centerGPS, range) {
+  const [lat1, lon1] = gps.split(',').map(Number);
+  const [lat2, lon2] = centerGPS.split(',').map(Number);
+  
+  // 計算距離（公尺）
+  const distance = getDistanceFromLatLonInM(lat1, lon1, lat2, lon2);
+  
+  return distance <= range;
+}
+
+function getDistanceFromLatLonInM(lat1, lon1, lat2, lon2) {
+  const R = 6371000; // 地球半徑（公尺）
+  const dLat = deg2rad(lat2 - lat1);
+  const dLon = deg2rad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const distance = R * c;
+  return distance;
+}
+
+function deg2rad(deg) {
+  return deg * (Math.PI / 180);
+}
+
+// ===================================================
+// 7. 異常通知
+// ===================================================
+
+function notifyGPSAnomaly(staff, shift) {
+  const store = getStoreById(staff.店家ID);
+  const message = `⚠️ GPS 異常打卡通知\n\n`;
+  message += `店家：${store.店家名稱}\n`;
+  message += `人員：${staff.姓名}\n`;
+  message += `班別：${shift}\n`;
+  message += `時間：${Utilities.formatDate(new Date(), 'Asia/Taipei', 'HH:mm')}\n`;
+  message += `\n此打卡地點不在店家範圍內，請確認`;
+  
+  // 通知店長（假設店長 LINE ID 存在人員資料中）
+  // 通知總店長
+  const settings = getSettings();
+  pushMessage(settings['總店長LINE_ID'], message);
+  
+  // TODO: 通知店長
+}
+
+function notifyLateCheckin(staff, shift, expectedTime) {
+  const message = `⚠️ 遲到打卡通知\n\n`;
+  message += `店家：${staff.店家名稱}\n`;
+  message += `人員：${staff.姓名}\n`;
+  message += `班別：${shift}\n`;
+  message += `應打卡時間：${expectedTime}\n`;
+  message += `實際打卡時間：${Utilities.formatDate(new Date(), 'Asia/Taipei', 'HH:mm')}`;
+  
+  const settings = getSettings();
+  pushMessage(settings['總店長LINE_ID'], message);
+}
+
+// ===================================================
+// 8. 資料查詢函式
+// ===================================================
+
+function getStaffByLineId(lineId) {
+  const sheet = getSheet(SHEETS.STAFF);
+  const data = sheet.getDataRange().getValues();
+  
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][3] === lineId && data[i][8] === '在職') {
+      return {
+        ID: data[i][0],
+        姓名: data[i][1],
+        電話: data[i][2],
+        LINE_ID: data[i][3],
+        店家ID: data[i][4],
+        店家名稱: data[i][5],
+        班別: data[i][6],
+        月薪: data[i][7],
+        狀態: data[i][8]
+      };
+    }
+  }
+  return null;
+}
+
+function getStoreById(storeId) {
+  const sheet = getSheet(SHEETS.STORES);
+  const data = sheet.getDataRange().getValues();
+  
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][0] === storeId) {
+      return {
+        店家ID: data[i][0],
+        店家名稱: data[i][1],
+        地址: data[i][2],
+        GPS範圍: data[i][3],
+        GPS中心點: data[i][4],
+        包廂數量: data[i][5]
+      };
+    }
+  }
+  return null;
+}
+
+function hasCheckedInToday(staffId, shift) {
+  const sheet = getSheet(SHEETS.ATTENDANCE);
+  const data = sheet.getDataRange().getValues();
+  const today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  
+  for (let i = data.length - 1; i >= 1; i--) {
+    const recordDate = Utilities.formatDate(new Date(data[i][0]), 'Asia/Taipei', 'yyyy-MM-dd');
+    if (recordDate === today && data[i][2] === staffId && data[i][4] === shift) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getTodayMorningCheckin(staffId) {
+  const sheet = getSheet(SHEETS.ATTENDANCE);
+  const data = sheet.getDataRange().getValues();
+  const today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  
+  for (let i = data.length - 1; i >= 1; i--) {
+    const recordDate = Utilities.formatDate(new Date(data[i][0]), 'Asia/Taipei', 'yyyy-MM-dd');
+    if (recordDate === today && data[i][2] === staffId && data[i][4] === '早班') {
+      return new Date(data[i][0]);
+    }
+  }
+  return null;
+}
+
+function getHoursDifference(date1, date2) {
+  const diff = Math.abs(date2 - date1);
+  return diff / (1000 * 60 * 60);
+}
+
+function getAdminAssignments(storeId) {
+  const sheet = getSheet(SHEETS.ADMIN_ASSIGNMENTS);
+  const data = sheet.getDataRange().getValues();
+  const assignments = [];
+  
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][1] === storeId && data[i][6] !== '已完成') {
+      assignments.push({
+        任務ID: data[i][0],
+        店家ID: data[i][1],
+        包廂: data[i][2],
+        問題描述: data[i][3],
+        指派日期: data[i][4],
+        截止日期: data[i][5],
+        狀態: data[i][6]
+      });
+    }
+  }
+  return assignments;
+}
+
+function getSettings() {
+  const sheet = getSheet(SHEETS.SETTINGS);
+  const data = sheet.getDataRange().getValues();
+  const settings = {};
+  
+  for (let i = 1; i < data.length; i++) {
+    settings[data[i][0]] = data[i][1];
+  }
+  return settings;
+}
+
+// ===================================================
+// 9. LINE Messaging API
+// ===================================================
+
+function replyMessage(replyToken, messages) {
+  if (!Array.isArray(messages)) {
+    messages = [{ type: 'text', text: messages }];
+  }
+  
+  const url = 'https://api.line.me/v2/bot/message/reply';
+  const payload = {
+    replyToken: replyToken,
+    messages: messages
+  };
+  
+  const options = {
+    method: 'post',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + CONFIG.LINE_CHANNEL_ACCESS_TOKEN
+    },
+    payload: JSON.stringify(payload)
+  };
+  
+  UrlFetchApp.fetch(url, options);
+}
+
+function pushMessage(userId, message) {
+  const url = 'https://api.line.me/v2/bot/message/push';
+  const payload = {
+    to: userId,
+    messages: [{ type: 'text', text: message }]
+  };
+  
+  const options = {
+    method: 'post',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + CONFIG.LINE_CHANNEL_ACCESS_TOKEN
+    },
+    payload: JSON.stringify(payload)
+  };
+  
+  UrlFetchApp.fetch(url, options);
+}
+
+// ===================================================
+// 10. 工具函式
+// ===================================================
+
+function getSheet(sheetName) {
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  return ss.getSheetByName(sheetName);
+}
+
+function parsePostbackData(data) {
+  const params = {};
+  data.split('&').forEach(pair => {
+    const [key, value] = pair.split('=');
+    params[key] = decodeURIComponent(value);
+  });
+  return params;
+}
+
+function logError(functionName, error) {
+  Logger.log(`Error in ${functionName}: ${error.toString()}`);
+  // 可加入錯誤記錄到試算表
+}
+
+// ===================================================
+// 11. 定時觸發器（每日檢查）
+// ===================================================
+
+function dailyCheck() {
+  checkMissingCheckins();
+  checkOverdueTasks();
+}
+
+function checkMissingCheckins() {
+  // 檢查今日未打卡人員
+  const sheet = getSheet(SHEETS.STAFF);
+  const staffData = sheet.getDataRange().getValues();
+  const attendanceSheet = getSheet(SHEETS.ATTENDANCE);
+  const attendanceData = attendanceSheet.getDataRange().getValues();
+  const today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  
+  for (let i = 1; i < staffData.length; i++) {
+    if (staffData[i][8] !== '在職') continue;
+    
+    const staffId = staffData[i][0];
+    const hasAttendance = attendanceData.some(row => {
+      const recordDate = Utilities.formatDate(new Date(row[0]), 'Asia/Taipei', 'yyyy-MM-dd');
+      return recordDate === today && row[2] === staffId;
+    });
+    
+    if (!hasAttendance) {
+      // 通知未打卡
+      const message = `❌ 未打卡通知\n\n店家：${staffData[i][5]}\n人員：${staffData[i][1]}\n今日尚未打卡`;
+      const settings = getSettings();
+      pushMessage(settings['總店長LINE_ID'], message);
+    }
+  }
+}
+
+function checkOverdueTasks() {
+  // 檢查逾期任務
+  // TODO: 實作週期任務逾期檢查
+}
+
+// ===================================================
+// 【部署說明】
+// ===================================================
+
+/*
+1. 複製此程式碼到 Google Apps Script 編輯器
+2. 修改 CONFIG 中的設定值
+3. 部署為 Web 應用程式（執行身分：我、存取權：任何人）
+4. 複製 Web 應用程式網址
+5. 設定 LINE Bot Webhook URL
+6. 建立定時觸發器：每日執行 dailyCheck()
+*/
